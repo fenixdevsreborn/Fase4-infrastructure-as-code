@@ -1,0 +1,60 @@
+name: Terraform Destroy
+
+on:
+  workflow_dispatch:  # Manual trigger only
+    inputs:
+      environment:
+        description: 'Environment to destroy'
+        required: true
+        default: 'prod'
+        type: choice
+        options:
+          - prod
+          - staging
+          - dev
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: us-east-1
+      TF_VAR_FILE: environments/${{ github.event.inputs.environment }}/terraform.tfvars
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: 1.6.0
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        run: |
+          cd infrastructure-as-code/terraform
+          terraform init \
+            -backend-config="bucket=fcg-terraform-state-${{ secrets.AWS_ACCOUNT_ID }}" \
+            -backend-config="key=${{ github.event.inputs.environment }}/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="dynamodb_table=fcg-terraform-locks" \
+            -upgrade
+
+      - name: Terraform Destroy
+        run: |
+          cd infrastructure-as-code/terraform
+          terraform destroy \
+            -var-file="${{ env.TF_VAR_FILE }}" \
+            -auto-approve
+
+      - name: Notify Destruction
+        run: |
+          echo "⚠️ Infrastructure destroyed!"
+          echo "Environment: ${{ github.event.inputs.environment }}"

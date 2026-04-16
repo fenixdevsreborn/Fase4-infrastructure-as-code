@@ -1,0 +1,61 @@
+name: Terraform Apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infrastructure-as-code/terraform/**'
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: us-east-1
+      TF_VAR_FILE: environments/prod/terraform.tfvars
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: 1.6.0
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        run: |
+          cd infrastructure-as-code/terraform
+          terraform init \
+            -backend-config="bucket=fcg-terraform-state-${{ secrets.AWS_ACCOUNT_ID }}" \
+            -backend-config="key=prod/terraform.tfstate" \
+            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="dynamodb_table=fcg-terraform-locks" \
+            -upgrade
+
+      - name: Terraform Apply
+        run: |
+          cd infrastructure-as-code/terraform
+          terraform apply \
+            -var-file="${{ env.TF_VAR_FILE }}" \
+            -auto-approve
+
+      - name: Output Terraform Outputs
+        id: terraform_outputs
+        run: |
+          cd infrastructure-as-code/terraform
+          echo "eks_cluster_name=$(terraform output -raw eks_cluster_name)" >> $GITHUB_OUTPUT
+          echo "configure_kubectl=$(terraform output -raw configure_kubectl)" >> $GITHUB_OUTPUT
+
+      - name: Notify Deployment
+        run: |
+          echo "✅ Infrastructure deployed successfully!"
+          echo "📋 Cluster Name: ${{ steps.terraform_outputs.outputs.eks_cluster_name }}"
+          echo "🔧 Configure kubectl: ${{ steps.terraform_outputs.outputs.configure_kubectl }}"
